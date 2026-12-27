@@ -1,0 +1,42 @@
+services:
+  symhost:
+    build:
+      context: ../..
+      dockerfile: deploy/central/Dockerfile
+      args:
+        HOST_UID: "${SYMHOST_UID:-1000}"
+        HOST_GID: "${SYMHOST_GID:-1000}"
+    image: symhost-central:dev
+    init: true
+    restart: unless-stopped
+    environment:
+      PORT: "8886"
+      TOWN_PORT: "8880"
+      HUB_PORT: "8805"
+      FLEET_PORT: "8800"
+      FLEET_BIND: "127.0.0.1"
+      GATE_CONF_DIR: /state/gateway
+      AITOWN_HOSTS_CONFIG: /config/hosts.json
+      AITOWN_PROJECTS_DIR: /state/projects
+      AITOWN_CONSOLE_CACHE: /state/cache
+      AITOWN_REVIEW_DIR: /state/review
+      AITOWN_REQUIRE_LOCAL_AUTH: "1"
+      AITOWN_NO_AUTO_CONSOLE: "1"
+      AITOWN_FORCE_LIVE: "1"
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "127.0.0.1:${SYMHOST_PORT:-8886}:8886"
+    volumes:
+      - ./runtime/config:/config:ro
+      - ./runtime/state:/state
+      - ./runtime/ssh:/home/node/.ssh:ro
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python3", "/app/deploy/central/healthcheck.py"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 40s
+    stop_grace_period: 20s

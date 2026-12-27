@@ -42,7 +42,7 @@ def load_machines() -> list[dict]:
                 cfg = json.loads(p.read_text(encoding="utf-8"))
                 hosts = [
                     h for h in (cfg.get("hosts") or [])
-                    if h.get("kind") in ("mac", "gpu", "gpu-manager")
+                    if h.get("kind") in ("mac", "gpu", "gpu-manager", "linux", "windows", "nas-linux", "nas-synology")
                 ]
                 if hosts:
                     out = []
@@ -350,4 +350,4 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     threading.Thread(target=FLEET.loop, daemon=True).start()
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    ThreadingHTTPServer((os.environ.get("FLEET_BIND", "0.0.0.0"), PORT), Handler).serve_forever()

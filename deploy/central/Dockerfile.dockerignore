@@ -1,0 +1,14 @@
+**
+!ai-town/
+!ai-town/**
+!deploy/
+!deploy/central/
+!deploy/central/supervise.py
+!deploy/central/healthcheck.py
+**/.git
+**/.env
+**/__pycache__
+**/node_modules
+**/password.txt
+ai-town/config/hosts.json
+deploy/central/runtime/

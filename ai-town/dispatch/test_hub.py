@@ -69,6 +69,17 @@ class HubTests(unittest.TestCase):
         self.post("/api/pause")
         self.assertTrue(self.hub.snapshot()["paused"])
 
+    def test_automatic_routing_skips_unhealthy_monitored_node(self):
+        node=self.hub.nodes["local"]
+        node["transport"]="ssh"
+        node["health_port"]=20001
+        self.hub.health["local"]=(False,time.monotonic())
+        j=self.post("/api/jobs",{"prompt":"x","target":"auto"})
+        self.assertEqual(self.hub.snapshot()["machines"][0]["health"],"offline")
+        with self.assertRaises(HubError):
+            self.post(f"/api/jobs/{j['id']}/dispatch")
+        self.assertEqual(len(self.hub.snapshot()["jobs"]),1)
+
     def test_ssh_routing_and_stdin(self):
         # Mock only the SSH transport; launch a real process to capture stdin.
         self.hub.nodes["remote"] = {"id":"remote", "transport":"ssh", "ssh_host":"test-worker",

@@ -376,11 +376,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="AI 小镇单机算力探针")
     ap.add_argument("profile", nargs="?", default="local", help="节点 ID（默认 local）")
     ap.add_argument("--port", type=int, default=int(os.environ.get("FLEET_AGENT_PORT", "18801")))
+    ap.add_argument("--bind", default=os.environ.get("FLEET_AGENT_BIND", "0.0.0.0"), help="Address to bind; use 127.0.0.1 behind SSH tunnel")
     args = ap.parse_args()
 
     RUNNER = AgentRunner(args.profile, [])
     threading.Thread(target=RUNNER.loop, daemon=True).start()
-    ThreadingHTTPServer(("0.0.0.0", args.port), Handler).serve_forever()
+    ThreadingHTTPServer((args.bind, args.port), Handler).serve_forever()
 
 
 if __name__ == "__main__":

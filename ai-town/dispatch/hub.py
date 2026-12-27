@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import uuid
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -36,6 +37,7 @@ class Hub:
         self.lock = threading.RLock()
         self.processes = {}
         self.nodes = {}
+        self.health = {}
         for node in config["nodes"]:
             key = node["id"]
             if key in {"auto"} or key in self.nodes or not re.fullmatch(r"[\w.-]+", key):
@@ -53,6 +55,9 @@ class Hub:
                     raise ValueError("Local runner requires nonempty argv")
                 if not 1 <= int(runner.get("timeout", 3600)) <= 86400:
                     raise ValueError("Invalid runner timeout")
+            port = node.get("health_port")
+            if port is not None and (not isinstance(port, int) or not 20000 <= port <= 29999):
+                raise ValueError("Invalid loopback health port")
             self.nodes[key] = node
         self.kinds = {k["id"]: k for k in config["kinds"]}
         self.state = json.loads(self.path.read_text()) if self.path.exists() else {
@@ -63,6 +68,36 @@ class Hub:
             if r["status"] == "running":
                 r.update(status="failed", finished_at=now(), error="Hub restarted; remote state unknown", text="Execution interrupted; verify target host before retrying.")
         self.save()
+        if any(n.get("health_port") for n in self.nodes.values()):
+            threading.Thread(target=self.health_loop, daemon=True).start()
+
+    def health_loop(self):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        while True:
+            for key, node in self.nodes.items():
+                port = node.get("health_port")
+                if port is None:
+                    continue
+                healthy = False
+                try:
+                    with opener.open(f"http://127.0.0.1:{port}/api/agent", timeout=1) as response:
+                        data = json.loads(response.read(65536))
+                    healthy = data.get("profile") == key and abs(time.time()-float(data.get("t",0))) < 25
+                except (OSError, ValueError, TypeError, AttributeError):
+                    pass
+                with self.lock:
+                    self.health[key] = (healthy, time.monotonic())
+            time.sleep(5)
+
+    def health_status(self, key, node):
+        if node.get("transport","local") == "local":
+            return "local"
+        if node.get("health_port") is None:
+            return "unverified"
+        alive, checked = self.health.get(key,(False,0))
+        if time.monotonic()-checked > 20:
+            return "unverified"
+        return "online" if alive else "offline"
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -83,9 +118,13 @@ class Hub:
             reports = list(self.state["reports"].values())
             running = [r for r in reports if r["status"] == "running"]
             finished = [r for r in reversed(reports) if r["status"] != "running"]
-            machines = [{"id": key, "name": n.get("name", key), "note": n.get("note", n.get("transport", "local")),
-                         "enabled": self.enabled("machine", key), "connected": key in {r["machine"] for r in running},
-                         "online": n.get("transport", "local") == "local" or key in {r["machine"] for r in running}, "health": "local" if n.get("transport", "local") == "local" else "unverified"} for key, n in self.nodes.items()]
+            machines = []
+            for key, node in self.nodes.items():
+                health = self.health_status(key, node)
+                machines.append({"id":key,"name":node.get("name",key),"note":node.get("note",node.get("transport","local")),
+                                 "enabled":self.enabled("machine",key),"connected":health in ("online","local"),
+                                 "online":health in ("online","local"),"health":health,
+                                 "agents":list(node["runners"])})
             kinds = [dict(k, enabled=self.enabled("kind", key), available=any(key in n["runners"] for n in self.nodes.values())) for key,k in self.kinds.items()]
             jobs = self.state["jobs"]
             today = now()[:10]
@@ -134,6 +173,8 @@ class Hub:
             raise HubError("Approval recorded; high-risk execution is manual", 409)
         busy = {r["machine"] for r in self.state["reports"].values() if r["status"] == "running" or r["run_id"] in self.processes}
         candidates = [n for key,n in self.nodes.items() if key not in busy and self.enabled("machine", key) and job["kind"] in n["runners"] and job["target"] in ("auto", key)]
+        if job["target"] == "auto":
+            candidates = [n for n in candidates if self.health_status(n["id"], n) in ("online","local") or not n.get("health_port")]
         if not candidates:
             raise HubError("No eligible idle worker; job retained", 409)
         node = candidates[0]

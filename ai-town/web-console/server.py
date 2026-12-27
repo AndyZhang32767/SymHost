@@ -1254,13 +1254,14 @@ def resolve_demo_flag(query_str: str) -> tuple[bool, bool, int]:
     demo_param = (qs.get("demo") or [""])[0].strip().lower()
     mode_param = (qs.get("mode") or [""])[0].strip().lower()
     local_cnt = current_local_session_count()
-    auto_demo = (not FORCE_DEMO) and (local_cnt == 0)
+    force_live = os.environ.get("AITOWN_FORCE_LIVE", "").strip().lower() in ("1", "true", "yes")
+    auto_demo = (not FORCE_DEMO) and (local_cnt == 0) and not force_live
 
     if demo_param in ("1", "true", "yes") or mode_param == "demo":
         return True, auto_demo, local_cnt
     if demo_param in ("0", "false", "no") or mode_param == "live":
         return False, auto_demo, local_cnt
-    return bool(FORCE_DEMO or local_cnt == 0), auto_demo, local_cnt
+    return bool(FORCE_DEMO or auto_demo), auto_demo, local_cnt
 
 
 def live_loop() -> None:
