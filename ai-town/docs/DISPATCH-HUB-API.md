@@ -1,6 +1,10 @@
 # SymHost Pluggable Dispatch Hub Protocol (`:8805` / `HUB_PORT`)
 # SymHost 可插拔跨机任务调度协议规范（`:8805` / `HUB_PORT`）
 
+## Fork implementation / 本分支实现
+
+The experimental [Dispatch Hub](../dispatch/README.md) implements real local/SSH execution on :8805. On this fork, the built-in fallback no longer marks unexecuted tasks done; dispatch is rejected and jobs stay queued without an actual runner. The Web console binds loopback and remote access should use the authenticated gateway. The upstream protocol examples below describe the interface; local implementation details are superseded by the dispatch README.
+
 ## 1. Architecture Overview / 架构概览
 
 SymHost uses a pluggable HTTP JSON dispatch contract on port `8805` (configurable via `HUB_PORT` or `config/hosts.json` -> `hub_url`). Both the mobile sync gateway (`gateway/gate.mjs` on `:8886`) and the desktop web console (`web-console/server.py` on `:8880`) automatically negotiate between two execution modes without requiring frontend changes or service restarts:
