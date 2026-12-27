@@ -4486,67 +4486,18 @@ function dispatchBuiltinJobById(rawId) {
     return { status: 400, data: { ok: false, error: '该高风险任务尚未批准，请先调用 approve 确认' } };
   }
 
+  const runnerCmd = String(process.env.DISPATCH_RUNNER_CMD || CONF.dispatch_runner_cmd || '').trim();
+  if (!runnerCmd || job.risk === 'approval') {
+    return { status: 409, data: { ok: false, error: '未配置实际执行器或任务需要人工执行；任务保留在队列。请接入 :8805 调度服务。' } };
+  }
+  const targetMachine = (locSt.machines || []).find((m) => String(m.id) === String(job.target));
+  if (!targetMachine || targetMachine.enabled === false) {
+    return { status: 409, data: { ok: false, error: '目标节点无效或已禁用，请明确选择节点。' } };
+  }
   q.jobs.splice(idx, 1);
   const runId = `run-${job.id}-${Date.now().toString(36)}`;
   const nowIso = new Date().toISOString();
-  const targetMachine = (locSt.machines || []).find((m) => String(m.id) === String(job.target))
-    || (locSt.machines || [])[0]
-    || { id: 'local', name: os.hostname().split('.')[0] || '本机' };
   q.today.dispatched = Number(q.today.dispatched || 0) + 1;
-
-  const runnerCmd = String(process.env.DISPATCH_RUNNER_CMD || CONF.dispatch_runner_cmd || '').trim();
-  // 安全铁律：高风险任务或未显式配置 DISPATCH_RUNNER_CMD 时，仅做安全的本地状态流转与回执记录，绝不盲跑高危 Shell
-  if (!runnerCmd || job.risk === 'approval') {
-    q.today.done = Number(q.today.done || 0) + 1;
-    const modeDesc = job.risk === 'approval'
-      ? '高风险审批保护模式（仅记录批准状态与准备回执，不自动执行高危 Shell）'
-      : `内置安全队列回执模式（可通过 DISPATCH_RUNNER_CMD 或接入 :${HUB} 外部调度器扩展自定义执行器）`;
-    const reportText = [
-      `# 调度执行回执 · ${job.title}`,
-      '',
-      `- 运行编号：\`${runId}\``,
-      `- 任务编号：\`${job.id}\``,
-      `- 任务类型：${job.kind_name || job.kind} (\`${job.kind}\`)`,
-      `- 目标节点：${targetMachine.name} (\`${targetMachine.id}\`)`,
-      `- 创建时间：${job.created_at}`,
-      job.approved_at ? `- 批准时间：${job.approved_at}` : '',
-      `- 完成时间：${nowIso}`,
-      `- 执行模式：${modeDesc}`,
-      '',
-      '## 任务说明',
-      '',
-      job.prompt ? String(job.prompt) : '（无附加提示词）',
-    ].filter(Boolean).join('\n');
-
-    q.reports[runId] = {
-      run_id: runId,
-      job_id: job.id,
-      title: job.title,
-      kind: job.kind,
-      kind_name: job.kind_name || job.kind,
-      machine: targetMachine.id,
-      machine_name: targetMachine.name,
-      status: 'done',
-      started_at: nowIso,
-      finished_at: nowIso,
-      duration_s: 0.1,
-      cost_usd: 0,
-      error: null,
-      text: reportText,
-      images: [],
-    };
-    saveDispatchQueueState(q);
-    return {
-      status: 200,
-      data: {
-        ok: true,
-        id: job.id,
-        run_id: runId,
-        status: 'done',
-        message: job.risk === 'approval' ? '已记录高风险任务批准回执' : '已由内置队列派发并生成回执报告',
-      },
-    };
-  }
 
   const startMs = Date.now();
   const runEntry = {
@@ -5837,15 +5788,15 @@ const server = http.createServer({ maxHeaderSize: 256 * 1024 }, async (req, res)
         audit({ action: 'dispatch.add', mode: 'built_in', ip, device, kind: b.kind || 'general', title: cut(b.title || '', 80), prompt_head: cut(b.prompt || '', 80), status: resLocal.status });
         return sendJson(res, resLocal.status, resLocal.data);
       }
-      const r = await hubCall('POST', '/api/jobs', { title: b.title, kind: b.kind, prompt: b.prompt, target: b.target });
+      const r = await hubCall('POST', '/api/jobs', { title: b.title, kind: b.kind, prompt: b.prompt, target: b.target, risk: b.risk, require_approval: b.require_approval });
       const d = upJson(r) || {};
       audit({ action: 'dispatch.add', ip, device, kind: b.kind, title: cut(b.title, 80), prompt_head: cut(b.prompt, 80), status: r.status });
       if (r.status !== 200 || !d.id) return relay(res, r);
-      const out = { ok: true, id: d.id, message: d.message };
+      const out = { ok: true, id: d.id, status: d.status, message: d.message };
       if (b.dispatch_now === true) {
         const st = upJson(await hubCall('GET', '/api/state')) || {};
         const kind = (st.kinds || []).find((k) => k.id === b.kind);
-        if (kind?.risk === 'auto') {
+        if (kind?.risk === 'auto' && d.status !== 'awaiting_approval') {
           const r2 = await hubCall('POST', `/api/jobs/${d.id}/dispatch`, {});
           const d2 = upJson(r2) || {};
           out.dispatched = r2.status === 200;
