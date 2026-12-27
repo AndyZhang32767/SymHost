@@ -1658,44 +1658,8 @@ def _builtin_hub_call(method: str, sub_path: str, body: bytes | None = None) -> 
             if act == "dispatch":
                 if (job.get("risk") == "approval" or job.get("status") == "awaiting_approval") and not job.get("approved"):
                     return _resp(400, {"ok": False, "error": "该高风险任务尚未批准，请先调用 approve 确认"})
-                q["jobs"].pop(idx)
-                run_id = f"run-{job['id']}-{int(time.time() * 1000):x}"
-                target_m = next((m for m in loc_st["machines"] if str(m.get("id")) == str(job.get("target"))), None) or loc_st["machines"][0]
-                q["today"]["dispatched"] = int(q["today"].get("dispatched") or 0) + 1
-                q["today"]["done"] = int(q["today"].get("done") or 0) + 1
-                report_text = "\n".join([
-                    f"# 调度执行回执 · {job.get('title')}",
-                    "",
-                    f"- 运行编号：`{run_id}`",
-                    f"- 任务编号：`{job.get('id')}`",
-                    f"- 任务类型：{job.get('kind_name') or job.get('kind')} (`{job.get('kind')}`)",
-                    f"- 目标节点：{target_m.get('name')} (`{target_m.get('id')}`)",
-                    f"- 完成时间：{now_iso}",
-                    "- 执行模式：内置安全持久化队列回执",
-                    "",
-                    "## 任务说明",
-                    "",
-                    str(job.get("prompt") or "（无附加提示词）"),
-                ])
-                q["reports"][run_id] = {
-                    "run_id": run_id,
-                    "job_id": job.get("id"),
-                    "title": job.get("title"),
-                    "kind": job.get("kind", "general"),
-                    "kind_name": job.get("kind_name") or job.get("kind") or "通用任务",
-                    "machine": target_m.get("id", "local"),
-                    "machine_name": target_m.get("name", "本机"),
-                    "status": "done",
-                    "started_at": now_iso,
-                    "finished_at": now_iso,
-                    "duration_s": 0.1,
-                    "cost_usd": 0.0,
-                    "error": None,
-                    "text": report_text,
-                    "images": [],
-                }
-                _save_dispatch_queue_state(q)
-                return _resp(200, {"ok": True, "id": job["id"], "run_id": run_id, "status": "done", "message": "已由内置队列派发并生成回执报告"})
+                return _resp(409, {"ok": False, "error": "未接入实际跨机调度器；任务保留在队列。请启动 :8805 调度服务。"})
+
 
         m_stop = re.match(r"^runs/([\w.-]+)/stop$", sub_path)
         if m_stop:
@@ -1787,7 +1751,11 @@ class Handler(SimpleHTTPRequestHandler):
         path = self.path.split("?")[0]
         if not HUB_POST.match(path):
             return self.send_raw(403, json.dumps({"error": "不支持该写入请求"}, ensure_ascii=False).encode("utf-8"))
+        if self.headers.get_content_type() != "application/json":
+            return self.send_raw(415, b'{"error":"Expected JSON"}')
         n = int(self.headers.get("Content-Length") or 0)
+        if not 0 <= n <= 262144:
+            return self.send_raw(413, b'{"error":"Invalid body size"}')
         body = self.rfile.read(n) if n else b"{}"
         self.send_raw(*hub_call("POST", path, body))
 
@@ -1923,4 +1891,5 @@ if __name__ == "__main__":
     threading.Thread(target=world_loop, daemon=True).start()
     threading.Thread(target=live_loop, daemon=True).start()
     ThreadingHTTPServer.request_queue_size = 256
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+
