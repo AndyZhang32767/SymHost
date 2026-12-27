@@ -1,0 +1,27 @@
+{
+  "kinds": [
+    {"id": "general", "name": "General agent task", "risk": "auto"},
+    {"id": "research", "name": "Research and report", "risk": "auto"},
+    {"id": "live_service", "name": "Production change (manual)", "risk": "approval"}
+  ],
+  "nodes": [
+    {
+      "id": "local",
+      "name": "Local development host",
+      "transport": "local",
+      "runners": {
+        "general": {"argv": ["codex", "exec", "-"], "cwd": "~/Projects", "timeout": 1800}
+      }
+    },
+    {
+      "id": "windows-gpu",
+      "name": "Windows GPU workstation",
+      "transport": "ssh",
+      "ssh_host": "windows-gpu",
+      "runners": {
+        "general": {"remote_command": "codex exec -", "timeout": 3600},
+        "research": {"remote_command": "codex exec -", "timeout": 1800}
+      }
+    }
+  ]
+}
