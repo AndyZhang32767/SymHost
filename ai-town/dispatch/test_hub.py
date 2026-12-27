@@ -1,4 +1,5 @@
 import json
+from unittest.mock import patch
 import sys
 import tempfile
 import time
@@ -67,6 +68,26 @@ class HubTests(unittest.TestCase):
         self.assertEqual(len(self.hub.snapshot()["jobs"]),1)
         self.post("/api/pause")
         self.assertTrue(self.hub.snapshot()["paused"])
+
+    def test_ssh_routing_and_stdin(self):
+        # Mock only the SSH transport; launch a real process to capture stdin.
+        self.hub.nodes["remote"] = {"id":"remote", "transport":"ssh", "ssh_host":"test-worker",
+            "runners":{"general":{"remote_command":"codex exec -"}}}
+        import subprocess
+        original = subprocess.Popen
+        calls = []
+        def fake_ssh(argv, **kwargs):
+            calls.append(argv)
+            return original([sys.executable,"-c","import sys; print(sys.stdin.read())"], **kwargs)
+        with patch("hub.subprocess.Popen", side_effect=fake_ssh):
+            job = self.post("/api/jobs",{"prompt":"remote text; not a shell command","target":"remote","dispatch_now":True})
+            report = self.wait(job["run_id"])
+        self.assertEqual(report["machine"],"remote")
+        self.assertEqual(report["status"],"done")
+        self.assertEqual(report["text"].strip(),"remote text; not a shell command")
+        self.assertIn("StrictHostKeyChecking=yes",calls[0])
+        self.assertEqual(calls[0][-2:],["test-worker","codex exec -"])
+        self.assertNotIn("remote text", " ".join(calls[0]))
 
     def test_http_api(self):
         server=serve(self.hub,0)
